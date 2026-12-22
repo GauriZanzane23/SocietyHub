@@ -1,0 +1,8 @@
+﻿server:
+  port: 8081
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/societyhub?useSSL=false&serverTimezone=Asia/Kolkata}
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:}

@@ -1,6 +1,40 @@
 import { useEffect, useState } from "react";
 import "./Notices.css";
 
+const NOTICE_SERVICE_URL =
+  import.meta.env.VITE_NOTICE_SERVICE_URL || "http://localhost:8081";
+const MONOLITH_URL = "http://localhost:8080/societyhub";
+
+const formatNotice = (notice) => ({
+  id: notice.id,
+  title: notice.title,
+  category: notice.category || "General",
+  date: notice.noticeDate || notice.date || "",
+  priority: notice.priority || "Medium",
+  description: notice.message ?? notice.description ?? "",
+});
+
+async function noticeRequest(path, options) {
+  const bases = [NOTICE_SERVICE_URL, MONOLITH_URL].filter(
+    (url, index, arr) => url && arr.indexOf(url) === index
+  );
+
+  let lastError;
+  for (const base of bases) {
+    try {
+      const response = await fetch(`${base}${path}`, options);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} from ${base}`);
+      }
+      if (response.status === 204) return null;
+      return await response.json();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 function Notices({ onBack }) {
   const [notices, setNotices] = useState([
     {
@@ -31,25 +65,24 @@ function Notices({ onBack }) {
         "Residents are invited to participate in the Ganesh Festival celebration in the society garden.",
     },
   ]);
-useEffect(() => {
-  fetch("http://localhost:8080/societyhub/api/notices")
-    .then((response) => response.json())
-    .then((data) => {
-      const formattedNotices = data.map((notice) => ({
-        id: notice.id,
-        title: notice.title,
-        category: "General",
-        date: notice.noticeDate,
-        priority: "Medium",
-        description: notice.message,
-      }));
 
-      setNotices(formattedNotices);
-    })
-    .catch((error) => {
-      console.error("Error loading notices:", error);
-    });
-}, []);
+  useEffect(() => {
+    let active = true;
+
+    noticeRequest("/api/notices")
+      .then((data) => {
+        if (!active || !Array.isArray(data)) return;
+        setNotices(data.map(formatNotice));
+      })
+      .catch((error) => {
+        console.error("Error loading notices:", error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [formData, setFormData] = useState({
     title: "",
     category: "General",
@@ -70,15 +103,39 @@ useEffect(() => {
     });
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
-    const newNotice = {
-      id: Date.now(),
-      ...formData,
+    const payload = {
+      title: formData.title,
+      message: formData.description,
+      noticeDate: formData.date,
     };
 
-    setNotices([newNotice, ...notices]);
+    try {
+      const created = await noticeRequest("/api/notices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const savedNotice = formatNotice({
+        ...payload,
+        ...created,
+        category: formData.category,
+        priority: formData.priority,
+        date: created?.noticeDate || formData.date,
+      });
+
+      setNotices((prev) => [savedNotice, ...prev]);
+    } catch (error) {
+      console.error("Error publishing notice:", error);
+      const fallbackNotice = {
+        id: Date.now(),
+        ...formData,
+      };
+      setNotices((prev) => [fallbackNotice, ...prev]);
+    }
 
     setFormData({
       title: "",
@@ -90,50 +147,33 @@ useEffect(() => {
   };
 
   const deleteNotice = (id) => {
-    setNotices(
-      notices.filter((notice) => notice.id !== id)
-    );
+    setNotices((prev) => prev.filter((notice) => notice.id !== id));
   };
 
   const filteredNotices = notices.filter((notice) => {
     const matchesSearch =
-      notice.title
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase()) ||
-      notice.description
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase());
+      notice.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      notice.description.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesCategory =
-      categoryFilter === "All" ||
-      notice.category === categoryFilter;
+      categoryFilter === "All" || notice.category === categoryFilter;
 
     return matchesSearch && matchesCategory;
   });
 
   return (
     <div className="notices-page">
-
       <div className="notices-header">
-
-        <button
-          className="back-button"
-          onClick={onBack}
-        >
+        <button className="back-button" onClick={onBack}>
           ← Back to Dashboard
         </button>
 
         <h1>Notices</h1>
 
-        <p>
-          Create and manage important society announcements
-          for residents.
-        </p>
-
+        <p>Create and manage important society announcements for residents.</p>
       </div>
 
       <div className="notice-stats">
-
         <div className="notice-stat-card">
           <div className="notice-stat-icon">📢</div>
 
@@ -149,12 +189,7 @@ useEffect(() => {
           <div>
             <span>High Priority</span>
             <strong>
-              {
-                notices.filter(
-                  (notice) =>
-                    notice.priority === "High"
-                ).length
-              }
+              {notices.filter((notice) => notice.priority === "High").length}
             </strong>
           </div>
         </div>
@@ -168,26 +203,19 @@ useEffect(() => {
               {
                 notices.filter(
                   (notice) =>
-                    notice.date >=
-                    new Date()
-                      .toISOString()
-                      .split("T")[0]
+                    notice.date >= new Date().toISOString().split("T")[0]
                 ).length
               }
             </strong>
           </div>
         </div>
-
       </div>
 
       <div className="notice-form-card">
-
         <h2>Create New Notice</h2>
 
         <form onSubmit={handleSubmit}>
-
           <div className="notice-form-grid">
-
             <div className="form-group">
               <label>Notice Title</label>
 
@@ -211,9 +239,7 @@ useEffect(() => {
               >
                 <option value="General">General</option>
                 <option value="Meeting">Meeting</option>
-                <option value="Maintenance">
-                  Maintenance
-                </option>
+                <option value="Maintenance">Maintenance</option>
                 <option value="Event">Event</option>
                 <option value="Security">Security</option>
                 <option value="Emergency">Emergency</option>
@@ -257,118 +283,78 @@ useEffect(() => {
                 required
               />
             </div>
-
           </div>
 
-          <button
-            className="add-notice-button"
-            type="submit"
-          >
+          <button className="add-notice-button" type="submit">
             + Publish Notice
           </button>
-
         </form>
-
       </div>
 
       <div className="notice-list-card">
-
         <div className="notice-list-header">
-
           <div>
             <h2>Notice Board</h2>
 
-            <p>
-              Manage announcements published for residents.
-            </p>
+            <p>Manage announcements published for residents.</p>
           </div>
 
           <div className="notice-filters">
-
             <input
               type="text"
               placeholder="Search notices..."
               value={searchTerm}
-              onChange={(event) =>
-                setSearchTerm(event.target.value)
-              }
+              onChange={(event) => setSearchTerm(event.target.value)}
             />
 
             <select
               value={categoryFilter}
-              onChange={(event) =>
-                setCategoryFilter(event.target.value)
-              }
+              onChange={(event) => setCategoryFilter(event.target.value)}
             >
               <option value="All">All Categories</option>
               <option value="General">General</option>
               <option value="Meeting">Meeting</option>
-              <option value="Maintenance">
-                Maintenance
-              </option>
+              <option value="Maintenance">Maintenance</option>
               <option value="Event">Event</option>
               <option value="Security">Security</option>
-              <option value="Emergency">
-                Emergency
-              </option>
+              <option value="Emergency">Emergency</option>
             </select>
-
           </div>
-
         </div>
 
         <div className="notice-grid">
-
           {filteredNotices.length === 0 ? (
-            <div className="no-notices">
-              No notices found.
-            </div>
+            <div className="no-notices">No notices found.</div>
           ) : (
             filteredNotices.map((notice) => (
-              <div
-                className="notice-card"
-                key={notice.id}
-              >
-
+              <div className="notice-card" key={notice.id}>
                 <div className="notice-card-top">
-
-                  <span className="notice-category">
-                    {notice.category}
-                  </span>
+                  <span className="notice-category">{notice.category}</span>
 
                   <span
                     className={`notice-priority ${notice.priority.toLowerCase()}`}
                   >
                     {notice.priority}
                   </span>
-
                 </div>
 
                 <h3>{notice.title}</h3>
 
-                <div className="notice-date">
-                  📅 {notice.date}
-                </div>
+                <div className="notice-date">📅 {notice.date}</div>
 
                 <p>{notice.description}</p>
 
                 <button
                   className="delete-notice-button"
-                  onClick={() =>
-                    deleteNotice(notice.id)
-                  }
+                  onClick={() => deleteNotice(notice.id)}
                 >
                   Delete
                 </button>
-
               </div>
             ))
           )}
-
         </div>
-
       </div>
-
     </div>
   );
 }
